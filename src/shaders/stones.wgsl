@@ -75,15 +75,32 @@ struct Stock {                  // of a family's parent
     stones : array<Stone, GROWN>,       // as they were in the list its field was made with
 }
 
-// Distance to a stone in cells, and the way out.
+// Distance to a stone in cells, and the way out. A rounded block, less what broke off it: up to four flat faces lie across its corners,
+// as they do on rock that was thrown out of a crater and has never seen a river. (The breaks are those of the Mars surface study.)
+const BREAKS = 4u;
+fn break_of(tint: f32, k: u32) -> vec4f {        // the way it faces, and one over how far out it lies
+    let u = fract(tint * vec3f(127.1, 311.7, 74.7) + f32(k) * vec3f(0.371, 0.619, 0.827));
+    let z = 1.7 * u.x - 0.7;
+    let turn = 6.2831853 * (u.y + 0.25 * f32(k));
+    return vec4f(sqrt(max(0.0, 1.0 - z * z)) * vec2f(cos(turn), sin(turn)), z, 1.0 / mix(0.72, 1.12, u.z));
+}
 fn stone_at(s: Stone, p: vec3f) -> vec4f {
     let d = p - s.at;
     let q = vec3f(dot(s.x, d), dot(s.y, d), dot(s.z, d));
     let a = max(abs(q), vec3f(1e-3));
     let w = pow(a, vec3f(s.power - 1.0));
-    let sum = dot(w, a);
+    var sum = dot(w, a);
+    var way = w * select(vec3f(-1.0), vec3f(1.0), q >= vec3f(0.0));
+    for (var j = 0u; j < BREAKS; j++) {
+        let face = break_of(s.tint, j);
+        let far = dot(q, face.xyz) * face.w;
+        if (far <= 1e-3) { continue; }
+        let much = pow(far, s.power - 1.0);
+        sum += much * far;
+        way += much * face.w * face.xyz;
+    }
     let k = pow(sum, 1.0 / s.power);
-    let g = w * select(vec3f(-1.0), vec3f(1.0), q >= vec3f(0.0)) * (k / sum);
+    let g = way * (k / sum);
     let out = s.x * g.x + s.y * g.y + s.z * g.z;
     let l = length(out);
     return vec4f(out / l, (k - 1.0) / l);
@@ -109,7 +126,7 @@ fn stone_bend(s: Stone, p: vec3f) -> f32 {
 // any class, and how much is snow.
 fn stone_grounds(rock: f32, sand: f32, snow: f32) -> vec3f {
     let white = smoothstep(0.80, 1.05, snow);
-    return vec3f((1.0 - white) * (1.0 - sand) * (1.0 - rock), (1.0 - white) * mix(0.75 * rock, 0.22, sand), white);
+    return vec3f((1.0 - white) * (1.0 - sand) * (1.0 - rock), (1.0 - white) * mix(0.80 * rock, 0.05, sand), 0.25 * white);
 }
 fn stone_kinds(size: u32) -> vec3f {
     let i = f32(size);

@@ -1,26 +1,24 @@
-// WHY: what the air is made of: gas that scatters blue light most, dust close to the ground that scatters all
-// colours forward, and ozone that swallows some. Everything the sky, the haze and a red evening sun look like
-// follows from these few numbers. Lengths are kilometres here, heights are above the sea.
+// WHY: what the air of Mars is made of: hardly any gas, and fine rusty dust that hangs in it up to great heights. The dust swallows
+// blue light, so the day's sky is the colour of butterscotch. But what blue it does throw on goes almost straight ahead, so round a
+// low sun the sky is blue. Everything the sky, the haze and the evening look like follows from these few numbers. Lengths are kilometres here, heights are above the sea.
 
-const SEA = 6371.0;             // from the middle of the world to the sea
+const SEA = 3389.5;             // from the middle of the world to the sea
 const AIR = 100.0;              // above it there is none
 const SUN_POWER = vec3f(3.75, 3.55, 3.25);
 const PI = 3.14159265;
 
 // The air is worked out for red, green and blue alone, or for twelve bands of light (`mote.bands`, key Y): all that is different is asked here.
-fn three_colours() -> bool { return (F.flags & TWELVE_BANDS) == 0u; }
-fn high_dust() -> f32 { return select(0.025, 0.0, three_colours()); }      // a thin veil far above the clouds, which lights up after sunset
-fn dust_profile(h: f32) -> f32 { return (exp(-h / 1.2) + high_dust() * exp(-h / 14.0)) * F.haze; }
+fn three_colours() -> bool { return true; }         // the twelve bands are the Earth's: there are none for this dust. Key Y still changes the curve (tone.wgsl)
+const GAS_SCALE  = 11.1;        // km in which there is e times less of it
+const DUST_SCALE = 11.0;        // the wind mixes it through all the air
+fn dust_profile(h: f32) -> f32 { return exp(-h / DUST_SCALE) * F.haze; }
 
 struct Medium { gas : vec3f, dust : vec3f, lost : vec3f }   // scattered by each, and lost altogether, for each kilometre
 fn medium(high: f32) -> Medium {
     let h = max(high, 0.0);
-    // CIE 1931 flux-weighted RGB centroids matching the 12-band spectral tables (Bodhaine Rayleigh, Angstrom alpha=0.85 Mie, Chappuis Ozone).
-    let three = three_colours();
-    let gas = select(vec3f(0.006116, 0.011853, 0.028292), THREE_GAS, three) * exp(-h / 8.0);
-    let dust = select(vec3f(0.003524, 0.004025, 0.004825), vec3f(THREE_DUST), three) * dust_profile(h);
-    let ozone = select(vec3f(0.001597, 0.000707, 0.000040), THREE_OZONE, three) * max(0.0, 1.0 - abs(h - 25.0) / 15.0);
-    return Medium(gas, dust, gas + dust * 1.11 + ozone);
+    let gas = THREE_GAS * exp(-h / GAS_SCALE);
+    let much = dust_profile(h);
+    return Medium(gas, THREE_DUST * much, gas + THREE_DUST_LOST * much);
 }
 fn gas_phase(nu: f32) -> f32 { return 3.0 / (16.0 * PI) * (1.0 + nu * nu); }
 fn hg_phase(nu: f32, g: f32) -> f32 {
@@ -31,19 +29,19 @@ fn hg_phase(nu: f32, g: f32) -> f32 {
 fn draine_phase(nu: f32, g: f32, a: f32) -> f32 {
     return hg_phase(nu, g) * (1.0 + a * nu * nu) / (1.0 + a * (1.0 + 2.0 * g * g) * (1.0 / 3.0));
 }
-// HG + Draine Mie phase (Jendersie & d'Eon, SIGGRAPH 2023) tuned for tropospheric aerosols: sharp aureole + smooth wide scatter.
-fn dust_phase(nu: f32) -> f32 {
-    if (three_colours()) {
-        let g = 0.78;
-        return 3.0 / (8.0 * PI) * (1.0 - g * g) * (1.0 + nu * nu) / ((2.0 + g * g) * pow(max(1.0 + g * g - 2.0 * g * nu, 1e-4), 1.5));
-    }
-    return 0.65 * hg_phase(nu, 0.82) + 0.35 * draine_phase(nu, 0.55, 1.0);
+// How far the dust throws each colour ahead: the shorter the wave, the closer to straight on.
+// Three lobes, as fitted for the Mars surface study: wide ahead, a little back, and a tight one that is strongest in blue.
+fn dust_phase(nu: f32) -> vec3f {
+    let back = 0.26 * hg_phase(nu, -0.12);
+    return vec3f(back) + 0.74 * vec3f(hg_phase(nu, 0.60), hg_phase(nu, 0.64), hg_phase(nu, 0.70))
+        + vec3f(0.030 * hg_phase(nu, 0.88), 0.150 * hg_phase(nu, 0.82), 0.480 * hg_phase(nu, 0.78));
 }
 
-// What scatters and swallows red, green and blue alone.
-const THREE_GAS = vec3f(0.005802, 0.013558, 0.0331);
-const THREE_DUST = 0.003996;
-const THREE_OZONE = vec3f(0.00065, 0.001881, 0.000085);
+// What scatters red, green and blue, and what of the dust also swallows them, for each kilometre at the ground.
+const THREE_GAS = vec3f(0.000060, 0.000130, 0.000330);
+const THREE_DUST_LOST = vec3f(0.0125, 0.0127, 0.0130);
+const THREE_DUST = THREE_DUST_LOST * vec3f(0.973, 0.890, 0.770);
+const THREE_OZONE = vec3f(0.0);
 
 // 12 bin-integrated spectral bands across [380, 740] nm (30 nm bins, 3 x vec4f SIMD) with 2nd-order Rayleigh cumulant
 // variance (<= 0.32 % max RGB error vs 1 nm continuous reference across airmass 1..38).
@@ -86,7 +84,8 @@ const W_B = array<vec4f, 3>(
 // What each band has, `k` of 0 to 2 for four of them. With three colours the first four all are blue, the next green, the last red.
 fn gas_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_GAS[2u - k]); } return SIG_R[k]; }
 fn spread_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(0.0); } return VAR_R[k]; }
-fn dust_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_DUST); } return SIG_M[k]; }
+fn dust_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_DUST[2u - k]); } return SIG_M[k]; }
+fn dust_lost_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_DUST_LOST[2u - k]); } return 1.11 * SIG_M[k]; }
 fn ozone_in(k: u32) -> vec4f { if (three_colours()) { return vec4f(THREE_OZONE[2u - k]); } return SIG_O[k]; }
 
 // Luminance-preserving sRGB gamut projection for out-of-gamut deep-red twilight spectra (delta Y = 0).
@@ -109,7 +108,7 @@ fn spectral_to_rgb(s0: vec4f, s1: vec4f, s2: vec4f) -> vec3f {
 }
 
 // Along a ray from height `high` whose direction has the cosine `mu` with straight up. Differences of squares of
-// 6371 km are written out, or 32 bits would lose the metres.
+// 3390 km are written out, or 32 bits would lose the metres.
 fn height_after(high: f32, mu: f32, t: f32) -> f32 {
     let r = SEA + high;
     let more = t * t + 2.0 * r * t * mu + high * (2.0 * SEA + high);
@@ -131,7 +130,7 @@ fn in_air(high: f32, mu: f32) -> vec2f {
     return vec2f(max(0.0, -b - root), -b + root);
 }
 
-const AIR_HORIZON = 1133.225485;        // sqrt(AIR * (2 * SEA + AIR))
+const AIR_HORIZON = 829.397370;         // sqrt(AIR * (2 * SEA + AIR))
 // The table of what is left of a ray that comes in from space: by height, and by the cosine with straight up.
 fn through_place(high: f32, mu: f32) -> vec2f {
     let h = clamp(high, 0.0, AIR);

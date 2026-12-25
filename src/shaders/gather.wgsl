@@ -202,6 +202,15 @@ fn ground_at(b: Below, c: vec3i, size: u32, q: vec3f, relief: f32, rock: f32) ->
         let g = (vec3f((c & vec3i((1 << finer) - 1)) * APART) + q) / (8.0 * h);
         let f = floor(g);
         r.w += h * octave(0.9 * noise((c >> vec3u(finer)) + vec3i(f), g - f, 200u + level), steepness(level, relief, rock, 0.0));
+        if (level <= CRATERS_TO) { r.w -= h * craters_at(Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size)), level); }
+        // What the wind and the frost make there, or stones hang over ripples and cracks that are not yet cut.
+        if (sandy_level(level) || level == CRACKS) {
+            let there = Spot(c << vec3u(ROOT_BITS - 1u - size), q * cell_size(size));
+            var sand = vec2f(0.0);
+            if (level != CRACKS) { sand = sands_at(there, level, arid_at(there)); }
+            if (level == DUNES) { r.w -= h * dunes_at(there, sand.x); }
+            else { r.w -= h * fine_forms(there.at + vec3i(floor(there.rest * 256.0)), level, sand, rock); }
+        }
         // And the ledges cut at that level (HYowshi, pull request 5). Without them a stone on bedded rock stood up to a
         // cell and a half from where the brick next to it, whose ground was made that fine, had it.
         let k = ledge_level(level);
@@ -353,7 +362,7 @@ fn stand_at(ground: Below, c: vec3i, size: u32, look: vec3f) -> Stand {
     let r = full * mix(LEAST_R, MOST_R, unit(e) * unit(f));        // more small ones than large
     if (r < 0.5) { return none; }
     let blocky = unit(hash(m + 2u));
-    return Stand(q, r, n, mix(2.0, 3.6, blocky * blocky * mix(0.5, 1.0, rock)));
+    return Stand(q, r, n, mix(3.2, 7.0, blocky));
 }
 
 // The stone itself, as a brick `times` finer sees it, its place from the corner of its grid cell: all but that and its size follow
@@ -363,7 +372,7 @@ fn stone_of(on: Stand, c: vec3i, size: u32, times: f32) -> Stone {
     let f = hash(hash(hash(hash(hash(corner_hash(c, 700u + size))))));
     let i = hash(f); let j = hash(i); let k = hash(j); let m = hash(k);
     var n = on.n;
-    let thin = mix(0.50, 0.80, unit(i));
+    let thin = mix(0.36, 0.80, unit(i));
     let broad = mix(0.68, 0.98, unit(j));
     let side = beside(n);
     n = normalize(n + side * (vec2f(unit(k), unit(m)) - 0.5) * 0.7);

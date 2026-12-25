@@ -41,6 +41,7 @@ struct Frame {
     haze_far : f32,
     exposure : f32,     // the eye gets used to the dark
     sky_charts : u32,   // 0: so far away that the skyline does not matter
+    grade   : f32,      // how strongly the picture is graded: tone.wgsl. 0: not at all
     bounce  : f32,      // light thrown back by the ground, times what is true
     shift   : vec2f,    // the picture is moved by under a pixel each frame, for the upscaler: pixels
     chunks  : u32,      // the scene's chunks of 64 splats: where the second part of a shared store begins

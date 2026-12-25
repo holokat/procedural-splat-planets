@@ -48,6 +48,7 @@ var<workgroup> src : array<u32, 726>;
 var<workgroup> meets : atomic<u32>;
 var<workgroup> wide : array<f32, 174>;
 var<workgroup> corners : array<vec2f, 8>;
+var<workgroup> sands : array<vec2f, 8>;
 var<workgroup> waves : array<u32, 75>;          // only wave 0 (detail) and waves 1..2 (rockiness)
 var<workgroup> seam : array<f32, 183>;          // HALVES=true only: 1 boundary weight per row (732 B vs 14.6 KB)
 
@@ -162,6 +163,12 @@ fn emit_plain_row(job: Job, origin: vec3i, row: u32, busy: bool, rocky: bool, tu
                 var land = mix(land_a, land_b, (f32(x) - 1.0) / 16.0);
                 if (rocky) { land.y = rockiness_of(vec2f(between(rock_a, t.x), between(rock_b, t.y)), land.x); }
                 value += octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+                if (job.level == RIPPLES || job.level == CREASES || job.level == CRACKS) {
+                    let f = (vec2f(yz) - 1.0) / 16.0;
+                    let sand = mix(mix(mix(sands[0], sands[2], f.x), mix(sands[4], sands[6], f.x), f.y),
+                        mix(mix(sands[1], sands[3], f.x), mix(sands[5], sands[7], f.x), f.y), (f32(x) - 1.0) / 16.0);
+                    value -= fine_forms(origin + (vec3i(vec3u(x, yz)) - 1) * (1 << (ROOT_BITS - 4u - min(job.level, 26u))), job.level, sand, land.y);
+                }
             }
         }
         let v = nearest_half(clamp(value, -60.0, 60.0));
@@ -214,7 +221,7 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
             var want = need_land;
             let wave_id = l >> 3u;
             if (!need_land) {
-                want = wave_id < 3u || (!rocky && (wave_id == 9u || wave_id == 10u));
+                want = wave_id < 3u || (sandy_level(job.level) && (wave_id == 3u || wave_id == 4u)) || (!rocky && (wave_id == 9u || wave_id == 10u));
             } else if (l >= 120u && l < 168u) {
                 want = WIDE[wave_id].x >= land_from(job.level);
             }
@@ -245,11 +252,12 @@ fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l:
     workgroupBarrier();
     if (busy || need_land) {
         if (l < 8u) {
-            let relief = relief_of(vec3f(wide[l], wide[8u + l], wide[16u + l]));
+            let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
+            let relief = relief_of(spot, vec3f(wide[l], wide[8u + l], wide[16u + l]));
             corners[l] = vec2f(relief, select(0.0, rockiness_of(vec2f(wide[72u + l], wide[80u + l]), relief), !rocky || need_land));
+            if (sandy_level(job.level)) { sands[l] = sands_at(spot, job.level, arid_of(spot, vec2f(wide[24u + l], wide[32u + l]))); }
             if (need_land) {
                 let kind = kind_of(vec4f(wide[40u + l], wide[48u + l], wide[56u + l], wide[64u + l]));
-                let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
                 let least = land_from(job.level);
                 var tone = 0.0;
                 for (var j = 0u; j < 6u; j++) { if (WIDE[15u + j].x >= least) { tone += wide[120u + 8u * j + l]; } }

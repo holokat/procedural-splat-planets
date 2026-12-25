@@ -3,7 +3,7 @@
 
 struct Skin { colour : vec3f, rough : f32 }
 
-const STONE_MEAN = vec3f(0.262, 0.236, 0.205);      // of the tints below
+const STONE_MEAN = vec3f(0.227, 0.147, 0.113);      // of the tints below
 const STONE_SHADE = 0.75;       // a bed of stones too small to see is this much darker than flat ground: they lean
 const UNEVEN_SOIL = 0.0020;     // light lost to each level of waves too fine to show
 const UNEVEN_ROCK = 0.0100;
@@ -18,8 +18,8 @@ fn light_lost(drawn: u32, relief: f32, rock: f32) -> f32 {
 }
 
 fn stone_tint(t: f32) -> vec3f {
-    let grey = mix(vec3f(0.150, 0.142, 0.135), vec3f(0.370, 0.335, 0.290), t);
-    return grey * mix(vec3f(1.06, 0.97, 0.88), vec3f(0.94, 1.0, 1.06), fract(t * 7.31));
+    let grey = mix(ROCK_GREY * 0.62, ROCK_LIGHT * 0.86, t * t);
+    return grey * mix(vec3f(1.05, 0.98, 0.93), vec3f(0.96, 1.0, 1.05), fract(t * 7.31));
 }
 
 // How much of the ground is bare of stones too small to show: for the brick's level, and for its parent's.
@@ -40,7 +40,7 @@ fn bare_of(place: Place, spot: Spot, land: Land, level: u32) -> vec2f {
 }
 
 // The ground alone. For a splat itself `k` is 0, for its parent's look 1. Classes up to `drawn` are shapes of their own.
-// `mossy`: how much moss there is on stones, and how the ground lies, for `skin`.
+// `mossy`: how much dust there is on stones, and how the ground lies, for `skin`.
 struct Lie { colour : vec3f, mossy : f32, grain : f32, level : f32 }
 fn lie_of(place: Place, k: u32, bare: f32, n: vec3f, drawn: u32) -> Lie {
     let rock = place.rock[k];
@@ -49,8 +49,8 @@ fn lie_of(place: Place, k: u32, bare: f32, n: vec3f, drawn: u32) -> Lie {
     colour = mix(STONE_MEAN * STONE_SHADE, colour, mix(1.0, bare, smoothstep(0.55, 0.75, level)));
     // Waves too fine to show tilt the ground this way and that, which costs a little light at every level.
     colour *= exp(-light_lost(drawn, place.relief, rock));
-    // Moss on stones: not among rocks, nor in the snow, the desert or the thin air.
-    let mossy = (1.0 - rock) * (1.0 - place.alpine) * (1.0 - 0.8 * place.sand) * (1.0 - smoothstep(0.80, 1.05, place.snow));
+    // Dust on the tops of stones: less where the wind keeps rock and sand clear.
+    let mossy = (1.0 - 0.45 * rock) * (1.0 - 0.8 * place.sand) * (1.0 - smoothstep(0.80, 1.05, place.snow));
     return Lie(colour, mossy, place.grain[k], level);
 }
 
@@ -98,6 +98,6 @@ fn skin(list: u32, some: vec2u, ground: Lie, q: vec3f, n: vec3f, drawn: u32, on:
 fn paint(under: Skin, list: u32, which: i32, weight: f32, ground: Lie) -> Skin {
     let tint = lists[list].stones[which].tint;
     let top = smoothstep(0.6, 0.9, ground.level + 0.5 * ground.grain) * ground.mossy * (1.0 - smoothstep(20.0, 23.0, f32(lists[list].stones[which].size)));
-    let own = mix(stone_tint(tint) * (1.0 + 0.8 * ground.grain), vec3f(0.12, 0.15, 0.045) * (1.0 + 0.6 * ground.grain), 0.7 * top);
+    let own = mix(stone_tint(tint) * (1.0 + 0.8 * ground.grain), DUST_RED * 0.94 * (1.0 + 0.5 * ground.grain), 0.72 * top);
     return Skin(mix(under.colour, own, weight), mix(under.rough, mix(0.72, 0.93, top), weight));
 }

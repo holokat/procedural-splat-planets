@@ -8,7 +8,7 @@
 // A brick keeps 19 x 19 x 19 weights of a cubic B-spline, for the lattice points -1 to 17, in units of its
 // own cell.
 //
-// The world is as large as the Earth. There a 32-bit fraction is good to half a metre only. So a place is
+// The world is as large as Mars. There a 32-bit fraction is good to half a metre only. So a place is
 // never kept as metres from the middle: it is a whole number of steps of 1/256 m, and a small rest.
 
 const CELLS     = 16;
@@ -18,7 +18,7 @@ const WORDS     = 3430u;        // STRIDE / 2: the words a brick's weights take
 const ROOT_CELL = 262144.0;     // metres
 const ROOT_LOW  = vec3i(-2, -2, -2);
 const ROOTS     = vec3i(4, 4, 4);
-const RADIUS    = 6371000.0;    // of the world, metres. The host reads it from here
+const RADIUS    = 3389500.0;    // of the world, metres. The host reads it from here
 const DEEPEST   = 29u;          // cells of half a millimetre
 const STEP      = 0.00390625;   // metres
 const ROOT_BITS = 30u;          // a brick of level 0 is 2^30 steps wide, one of level 29 is two
@@ -54,7 +54,7 @@ fn metres(s: Spot) -> vec3f { return vec3f(s.at) * STEP + s.rest; }     // good 
 
 // How high above the round world's surface, good to a millimetre: |p| - R = (|p|^2 - R^2) / (|p| + R), with
 // the squares taken in whole numbers of 1/16 m, in two halves of 14 bits.
-const R_WHOLE = 101936000;      // RADIUS * 16
+const R_WHOLE = 54232000;       // RADIUS * 16
 fn altitude(spot: Spot) -> f32 {
     // First the rest becomes small too. In a brick of 500 km the way from its corner is so long that the sum at
     // the end, which is good for short ways only, was two kilometres off: the snow followed the grid of bricks.
@@ -104,13 +104,22 @@ fn noise_in(s: Spot, bits: u32, seed: u32) -> f32 {
     return noise((s.at >> vec3u(bits)) + vec3i(whole), f - whole, seed);
 }
 
-// The lie of the land, in waves of 33 km and more: where mountains are, and where it is dry. Each of these comes in two: what is
+// The lie of the land, in waves of 33 km and more: where it is rugged, and where dark sand lies. Each of these comes in two: what is
 // made of the waves, and the same with the waves asked for. A small brick asks for the wide ones at its corners only (`WIDE`).
-fn relief_of(n: vec3f) -> f32 { return smoothstep(0.02, 0.40, n.x + 0.5 * n.y + 0.35 * n.z + 0.04); }
-fn relief_at(s: Spot) -> f32 { return relief_of(vec3f(noise_in(s, 27u, 11u), noise_in(s, 25u, 12u), noise_in(s, 23u, 15u))); }
+// Rugged are a few old massifs, and the walls of the great canyons.
+fn relief_of(s: Spot, n: vec3f) -> f32 {
+    return max(0.75 * smoothstep(0.30, 0.75, n.x + 0.5 * n.y + 0.35 * n.z + 0.04), 0.85 * wall_at(normalize(metres(s))));
+}
+fn relief_at(s: Spot) -> f32 { return relief_of(s, vec3f(noise_in(s, 27u, 11u), noise_in(s, 25u, 12u), noise_in(s, 23u, 15u))); }
 fn arid_of(s: Spot, n: vec2f) -> f32 {
-    let belt = (abs(normalize(metres(s)).y) - 0.40) / 0.22;
-    return smoothstep(0.0, 0.3, n.x + 0.5 * n.y + 0.35 * exp(-belt * belt) - 0.12);
+    // The waves push the outline about more than they make spots of their own: that is how wind leaves it, in streaks and tongues.
+    let d = normalize(metres(s));
+    let m = vec3f(noise_in(s, 27u, 541u), noise_in(s, 26u, 542u), noise_in(s, 25u, 543u));
+    let bent = normalize(d + 0.13 * vec3f(n.x + 0.5 * m.y, 0.7 * m.x - 0.4 * m.y, -n.x + 0.8 * m.x) + 0.05 * vec3f(m.z, -m.z, n.y));
+    let much = dark_at(bent) * 1.55 + 0.24 * n.x + 0.30 * m.x + 0.20 * m.y + 0.12 * m.z + 0.08 * n.y;
+    // Between the bright dust and the dark sand lies every shade: thin dust over sand, over whole continents.
+    let thin = 0.50 * smoothstep(-0.35, 0.60, much);
+    return max(max(thin, smoothstep(0.22, 1.15, much)), smoothstep(0.1, 0.6, canyon_floor(d, 45.0 * n.y - 12.0) + 0.25 * m.z));
 }
 fn arid_at(s: Spot) -> f32 { return arid_of(s, vec2f(noise_in(s, 28u, 13u), noise_in(s, 24u, 14u))); }
 // How rocky a place is, 0 to 1, in waves of 16 and 8 m, and more so in the mountains.
@@ -123,28 +132,22 @@ fn rocky_on_the_whole(relief: f32) -> f32 { return smoothstep(-0.35, 0.60, 0.4 *
 fn base_height(p: vec3f) -> f32 { return length(p) - RADIUS; }
 
 // How steep the waves are that a level adds, and how much they are ridges instead of hills. From 130 km down to
-// 250 m the mountains and the plains differ; below that it is rock that matters.
-// `high` is how high the ground lies there: valleys fill up and are smooth, peaks are rough.
+// 250 m the massifs and the plains differ; below that it is rock that matters.
 fn steepness(level: u32, relief: f32, rock: f32, high: f32) -> vec2f {
-    if (level >= 14u) { return vec2f(mix(0.034, 0.088, rock), 0.75 * rock); }
+    if (level >= 14u) { return vec2f(mix(0.026, 0.092, rock), 0.80 * rock); }
     let e = f32(level);
-    if (level <= 3u) { return vec2f(0.0015, 0.0); }
-    let wild = select(clamp((high - 100.0) / 1900.0, 0.25, 1.5), 1.0, level < 7u);
-    let mountain = 0.165 * wild * exp2(-0.62 * max(0.0, 8.0 - e));
-    let plain = max(0.0030, 0.042 * exp2(-0.36 * (14.0 - e)));
-    return vec2f(mix(plain, mountain, relief), 0.75 * relief);
+    if (level <= 3u) { return vec2f(0.0012, 0.0); }
+    let mountain = 0.135 * exp2(-0.55 * max(0.0, 8.0 - e));
+    let plain = max(0.0030, 0.036 * exp2(-0.34 * (14.0 - e)));
+    return vec2f(mix(plain, mountain, relief), 0.80 * relief);
 }
-// Mountain ranges stand on land that is lifted as a whole. One level does it, coarse enough to hold it and fine
-// enough for the shape of the ranges.
-const LIFTED = 6u;              // cells of 4 km
-fn lift(relief: f32) -> f32 { return 2300.0 * relief * relief; }
 
 fn octave(n: f32, steep: vec2f) -> f32 {
     let ridge = 0.34 - abs(n) * 1.5;
     return 8.0 * steep.x * mix(n, ridge, steep.y);
 }
 // The octave a level adds is worked out in refine.wgsl. Its waves are 8 cells long: shorter ones would not survive on its lattice.
-const DETAIL_REACH = 1.60;      // cells: no octave moves the surface further
+const DETAIL_REACH = 2.60;      // cells: no octave moves the surface further
 
 const KEEP = 4.0;       // cells: colour waves shorter than this are left out, and twice as long ones are whole
 fn kept(wave: f32, h: f32) -> vec2f {       // for cells of h, and of 2 h
@@ -339,8 +342,18 @@ fn land_from(level: u32) -> u32 { return ROOT_BITS + 2u - level; }
 const LEAST_TONE = 5u;
 fn folds_from(level: u32) -> u32 { return ROOT_BITS + 4u - level; }
 
+// Ice lies on the poles alone: more than 1 is all white. The northern cap is the larger one, and dark troughs wind through both.
 fn snow_on(up: vec3f, high: f32) -> f32 {
-    return high / 3200.0 + 1.5 * smoothstep(0.60, 1.0, abs(up.y));     // more than 1: all white
+    if (abs(up.y) < 0.95) { return 0.0; }
+    let off = acos(clamp(abs(up.y), 0.0, 1.0)) * 57.29578;        // degrees from the pole
+    let edge = select(6.5, 9.8, up.y > 0.0) + 0.9 * sin(3.0 * atan2(up.z, up.x) + 1.0) + 0.4 * sin(7.0 * atan2(up.z, up.x));
+    return 0.95 + 0.20 * (edge - off) - 0.75 * trough_at(up, off) * smoothstep(0.3, 1.5, edge - off);
+}
+// The spiral troughs of the caps, 0 to 1. They close towards the pole.
+fn trough_at(up: vec3f, off: f32) -> f32 {
+    let turn = atan2(up.z, up.x) + 0.55 * off;
+    let wave = 0.5 + 0.5 * sin(2.0 * turn + 2.4 * off + 0.6 * sin(3.0 * turn));
+    return smoothstep(0.80, 0.98, wave) * smoothstep(0.8, 2.5, off);
 }
 
 // Every wave keeps its strength whatever the size of the cells, or the contrast would change on the way.
@@ -386,12 +399,9 @@ fn place_of(s: Spot, h: f32, land: Land, high: f32, grain: vec2f, rock: vec2f, m
     r.beds = beds.tone;
     r.rust = beds.rust;
     r.sand = land.arid * (1.0 - 0.8 * land.relief);
-    // Where cells are too large for the ranges to stand on lifted land, they lie lower than they will. The snow
-    // knows better. Splat and parent are asked at the splat's own place, so this is one answer for both: with two,
-    // the parents of one single level had the lift twice, and a white ring went round the eye.
-    r.snow = snow_on(r.up, high + select(0.0, lift(land.relief), h > 1.01 * cell_size(LIFTED)));
-    r.alpine = smoothstep(1300.0, 2600.0, high);
-    r.peaks = land.relief * 9.5 * sqrt(vec2f(h, 2.0 * h)) / 3200.0;
+    r.snow = snow_on(r.up, high);
+    r.alpine = 0.0;
+    r.peaks = vec2f(0.0);
     return r;
 }
 // All of it, from the waves themselves.
@@ -400,20 +410,27 @@ fn place_at(s: Spot, h: f32, high: f32) -> Place {
     return place_of(s, h, land, high, grain_at(s, h, land), bareness_at(s, h, land), moss_at(s, h, land), beds_at(s, high, land, h));
 }
 
-// Colour in linear light, for the splat itself (0) or for its parent (1).
+// Colour in linear light, for the splat itself (0) or for its parent (1). Dust that settles from the air lies on all that is level;
+// steep rock is swept clean, and dark sand of ground basalt gathers where the wind drops it. The four colours were measured from rover
+// pictures (PIA26559) for the Mars surface study, and scaled to the published brightness of Mars.
+// Dust and light rock are redder than measured: that picture was balanced for the light of the Earth, and a whole world of it looked pale.
+const DUST_RED   = vec3f(0.355, 0.160, 0.094);
+const SAND_DARK  = vec3f(0.076, 0.052, 0.044);
+const ROCK_LIGHT = vec3f(0.370, 0.195, 0.132);
+const ROCK_GREY  = vec3f(0.225, 0.158, 0.130);
 fn ground_colour(s: Place, n: vec3f, k: u32) -> vec3f {
     let grain = s.grain[k];
     let rock = s.rock[k];
-    let sort = mix(vec3f(0.262, 0.248, 0.232), vec3f(0.318, 0.238, 0.166), 0.5 + 0.5 * clamp(s.rust[k], -1.0, 1.0));
-    let stone = sort * (1.0 + 0.58 * clamp(s.beds[k], -1.3, 1.5)) * (1.0 + 0.55 * grain);
-    let soil = vec3f(0.155, 0.100, 0.060) * (1.0 + 0.6 * grain);
-    let moss = mix(vec3f(0.085, 0.130, 0.035), vec3f(0.175, 0.190, 0.060), s.moss[k]) * (1.0 + 0.7 * grain);
+    let sort = mix(ROCK_GREY * 0.85, ROCK_LIGHT, 0.5 + 0.5 * clamp(s.rust[k], -1.0, 1.0));
+    let stone = sort * (1.0 + 0.55 * clamp(s.beds[k], -1.3, 1.5)) * (1.0 + 0.55 * grain);
+    let soil = mix(SAND_DARK, DUST_RED, 0.45) * (1.0 + 0.55 * grain);
+    let dust = mix(mix(SAND_DARK, DUST_RED, 0.62), DUST_RED * 1.06, clamp(s.moss[k] + 0.35 * grain, 0.0, 1.0)) * (1.0 + 0.45 * grain);
     let level = dot(n, s.up);
-    let flat_ = smoothstep(0.62, 0.86, level + 0.12 * grain) * (1.0 - 0.75 * s.alpine);
-    let ground = mix(mix(stone, soil, 0.35 * (1.0 - rock)), moss, flat_ * (1.0 - 0.8 * rock));
-    let snow = smoothstep(0.80 - s.peaks[k], 1.05 + s.peaks[k], s.snow - 0.25 * s.peaks[k] + 0.15 * grain) * smoothstep(0.5, 0.75, level);
-    let sand = vec3f(0.46, 0.35, 0.21) * (1.0 + 0.25 * grain);
-    let all = mix(mix(ground, sand, s.sand * smoothstep(0.55, 0.8, level)), vec3f(0.80, 0.83, 0.88), snow);
+    let flat_ = smoothstep(0.66, 0.92, level + 0.10 * grain);
+    let ground = mix(mix(stone, soil, 0.35 * (1.0 - rock)), dust, flat_ * (1.0 - 0.65 * rock));
+    let sand = mix(SAND_DARK, DUST_RED, 0.06) * (1.0 + 0.50 * grain);
+    let ice = smoothstep(0.80, 1.05, s.snow + 0.10 * grain) * smoothstep(0.5, 0.75, level);
+    let all = mix(mix(ground, sand, 0.88 * s.sand * smoothstep(0.62, 0.86, level)), vec3f(0.78, 0.74, 0.70), ice);
     return clamp(all, vec3f(0.0), vec3f(1.0));
 }
 
@@ -424,4 +441,376 @@ fn spline(t: f32) -> vec4f {
 fn spline_slope(t: f32) -> vec4f {
     let u = 1.0 - t;
     return vec4f(-u * u, 3.0 * t * t - 4.0 * t, -3.0 * t * t + 2.0 * t + 1.0, t * t) * 0.5;
+}
+
+// The landforms that make it Mars and no other world: where the real ones lie, in the size of the real ones, but shaped by
+// these few numbers and not by a survey. A place is a direction from the middle of the world, whose north is +y; east is -z at 0 E.
+//
+// They are no octave of noise, and yet follow the same rule. Each level adds what its cells can hold and its parent's could not:
+// the form drawn as soft as its own cells, less the form as soft as its parent's. The sum of all levels is the sharp form.
+const FORMS_FROM = 2u;          // cells of 65 km
+const FORMS_TO   = 10u;         // and of 256 m
+const RADIUS_KM  = RADIUS / 1000.0;
+const SHIELD_AT = array<vec3f, 8>(
+    vec3f(-0.655799, 0.319786, 0.683860),
+    vec3f(-0.238379, 0.206204, 0.949028),
+    vec3f(-0.390597, 0.026177, 0.920189),
+    vec3f(-0.496194, -0.145220, 0.855980),
+    vec3f(-0.761812, 0.422618, -0.490954),
+    vec3f(-0.255079, 0.649448, 0.716346),
+    vec3f(-0.735103, 0.531399, -0.420998),
+    vec3f(-0.011884, 0.231748, 0.972703));
+// Their radius, their height, how high the cliff at their foot is, all km; and the caldera: its radius and depth.
+const SHIELD_IS = array<vec4f, 8>(
+    vec4f(305.0, 24.5, 7.5, 36.0),
+    vec4f(235.0, 13.0, 0.8, 24.0),
+    vec4f(190.0, 8.5, 0.6, 22.0),
+    vec4f(225.0, 12.0, 0.6, 55.0),
+    vec4f(190.0, 12.0, 0.2, 7.0),
+    vec4f(620.0, 5.0, 0.0, 45.0),
+    vec4f(90.0, 5.0, 0.2, 6.0),
+    vec4f(70.0, 6.5, 0.6, 22.0));
+const SHIELD_PIT = array<f32, 8>(
+    2.8,
+    3.0,
+    4.0,
+    1.2,
+    0.4,
+    0.8,
+    0.4,
+    1.6);
+// Struck out by the largest blows of all: radius, depth and rim, km.
+const BASIN_AT = array<vec3f, 4>(
+    vec3f(0.246501, -0.674302, -0.696099),
+    vec3f(0.465262, -0.762668, 0.449298),
+    vec3f(0.051015, 0.223250, -0.973425),
+    vec3f(-0.316676, 0.727773, -0.608328));
+const BASIN_IS = array<vec3f, 4>(
+    vec3f(1080.0, 8.2, 1.2),
+    vec3f(470.0, 5.0, 0.9),
+    vec3f(640.0, 3.2, 0.4),
+    vec3f(1500.0, 1.2, 0.0));
+// Canyons and the beds of the great floods: from, to; half their width at either end, and depth, km.
+const RIFT_FROM = array<vec3f, 11>(
+    vec3f(-0.017399, -0.078459, 0.996765),
+    vec3f(-0.034654, -0.118404, 0.992361),
+    vec3f(0.223915, -0.095846, 0.969884),
+    vec3f(0.238604, -0.165048, 0.956989),
+    vec3f(0.335154, -0.199368, 0.920828),
+    vec3f(0.543742, -0.233445, 0.806131),
+    vec3f(0.596666, -0.130526, 0.791803),
+    vec3f(0.207880, -0.017452, 0.977999),
+    vec3f(0.747365, -0.139173, 0.649674),
+    vec3f(0.950477, -0.034899, 0.308829),
+    vec3f(0.254887, 0.173648, 0.951251));
+const RIFT_TO = array<vec3f, 11>(
+    vec3f(0.190083, -0.087156, 0.977892),
+    vec3f(0.239449, -0.142629, 0.960376),
+    vec3f(0.356064, -0.113203, 0.927579),
+    vec3f(0.335154, -0.199368, 0.920828),
+    vec3f(0.542582, -0.241922, 0.804412),
+    vec3f(0.744359, -0.165048, 0.647062),
+    vec3f(0.700225, -0.139173, 0.700225),
+    vec3f(0.275587, -0.019197, 0.961085),
+    vec3f(0.770791, 0.207912, 0.602208),
+    vec3f(0.806542, 0.309017, 0.503983),
+    vec3f(0.485277, 0.453990, 0.747261));
+const RIFT_IS = array<vec3f, 11>(
+    vec3f(22.0, 42.0, 5.5),
+    vec3f(34.0, 50.0, 6.8),
+    vec3f(75.0, 60.0, 6.0),
+    vec3f(110.0, 95.0, 7.6),
+    vec3f(52.0, 60.0, 7.4),
+    vec3f(70.0, 125.0, 5.6),
+    vec3f(55.0, 85.0, 4.2),
+    vec3f(42.0, 42.0, 5.5),
+    vec3f(75.0, 95.0, 2.0),
+    vec3f(28.0, 45.0, 1.4),
+    vec3f(55.0, 85.0, 1.9));
+// The dark and the bright faces of Mars as the old maps have them, Syrtis Major first: how wide, km, and how dark.
+const FACE_AT = array<vec3f, 19>(
+    vec3f(0.346450, 0.146083, -0.926624),
+    vec3f(0.357877, -0.052336, -0.932301),
+    vec3f(0.612372, 0.707107, 0.353553),
+    vec3f(-0.719846, -0.342020, -0.604023),
+    vec3f(-0.239973, -0.374607, -0.895591),
+    vec3f(-0.796905, -0.529919, 0.290050),
+    vec3f(0.719884, -0.406737, 0.562435),
+    vec3f(0.997564, -0.069756, -0.000000),
+    vec3f(0.031367, -0.438371, 0.898247),
+    vec3f(0.664463, -0.707107, -0.241845),
+    vec3f(-0.111619, 0.766044, -0.633022),
+    vec3f(0.154508, 0.951057, -0.267617),
+    vec3f(-0.154508, 0.951057, 0.267617),
+    vec3f(0.457439, -0.224951, 0.860318),
+    vec3f(0.246501, -0.674302, -0.696099),
+    vec3f(-0.421010, 0.087156, 0.902859),
+    vec3f(0.851651, 0.342020, -0.397131),
+    vec3f(-0.784886, 0.422618, -0.453154),
+    vec3f(-0.969846, 0.173648, 0.171010));
+const FACE_IS = array<vec2f, 19>(
+    vec2f(650.0, 1.05),
+    vec2f(500.0, 0.60),
+    vec2f(1000.0, 0.75),
+    vec2f(900.0, 0.62),
+    vec2f(800.0, 0.60),
+    vec2f(1100.0, 0.62),
+    vec2f(900.0, 0.62),
+    vec2f(800.0, 0.70),
+    vec2f(450.0, 0.70),
+    vec2f(900.0, 0.45),
+    vec2f(900.0, 0.35),
+    vec2f(1300.0, 0.50),
+    vec2f(1300.0, 0.50),
+    vec2f(300.0, 0.45),
+    vec2f(1000.0, -0.90),
+    vec2f(1600.0, -0.80),
+    vec2f(1300.0, -0.70),
+    vec2f(900.0, -0.60),
+    vec2f(1200.0, -0.40));
+
+// 0 to 1 over a slope `wide` km across, or as soft as asked.
+fn ramp(x: f32, wide: f32, soft: f32) -> f32 {
+    let w = sqrt(wide * wide + 4.0 * soft * soft);
+    return smoothstep(-w, w, x);
+}
+fn rift_off(d: vec3f, k: u32) -> vec2f {        // km from its middle line, and half its width there
+    let a = RIFT_FROM[k]; let b = RIFT_TO[k];
+    let t = clamp(dot(d - a, b - a) / dot(b - a, b - a), 0.0, 1.0);
+    let line = normalize(mix(a, b, t));
+    return vec2f(distance(d, line) * RADIUS_KM, mix(RIFT_IS[k].x, RIFT_IS[k].y, t));
+}
+// Is this the wall of a canyon, 0 to 1? Only the eight deep ones have walls worth the name.
+const VALLES = vec3f(0.417415, -0.156434, 0.895150);
+fn wall_at(d: vec3f) -> f32 {
+    if (dot(d, VALLES) < 0.88) { return 0.0; }
+    var wall = 0.0;
+    var inside = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let off = rift_off(d, k);
+        let x = off.y - off.x;
+        wall = max(wall, smoothstep(-14.0, -2.0, x) * (1.0 - smoothstep(12.0, 26.0, x)));
+        inside = max(inside, smoothstep(14.0, 30.0, x));
+    }
+    return wall * (1.0 - inside);
+}
+// Sand gathers on the floors of the great canyons, and that is how they are seen from afar.
+fn canyon_floor(d: vec3f, bend: f32) -> f32 {        // `bend`: km
+    if (dot(d, VALLES) < 0.86) { return 0.0; }
+    var deep = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let off = rift_off(d, k);
+        deep = max(deep, smoothstep(0.0, 0.5, (off.y - off.x + bend) / off.y));
+    }
+    return deep;
+}
+fn dark_at(d: vec3f) -> f32 {
+    var sum = 0.0;
+    for (var k = 0u; k < 19u; k++) {
+        let off = distance(d, FACE_AT[k]) * RADIUS_KM / FACE_IS[k].x;
+        let near = max(0.0, 1.0 - 0.30 * off * off);
+        sum += FACE_IS[k].y * near * near * near;
+    }
+    return sum;
+}
+// Height in km. `soft`: km too.
+struct Bends { broad : f32, wide : f32, mid : f32, small : f32 }        // no edge out there is straight
+fn bends_at(s: Spot) -> Bends { return Bends(noise_in(s, 28u, 501u), noise_in(s, 25u, 502u), noise_in(s, 23u, 503u), noise_in(s, 21u, 504u)); }
+fn forms(d: vec3f, bends: Bends, soft: f32) -> f32 {
+    let bend = 30.0 * bends.wide + 12.0 * bends.mid + 4.0 * bends.small;
+    // The northern lowlands lie five kilometres below the southern highlands.
+    let east = atan2(-d.z, d.x);
+    let north = (d.y - 0.12 - 0.24 * sin(east + 0.5) - 0.10 * sin(2.0 * east + 1.0)) * RADIUS_KM + 520.0 * bends.broad + 4.0 * bend;
+    var h = 1.6 - 4.6 * ramp(north, 190.0, soft);
+    // Tharsis, a swelling as wide as a continent, and the smaller one of Elysium.
+    let swell = distance(d, vec3f(-0.374607, 0.000000, 0.927184)) * RADIUS_KM / 2300.0;
+    let swell_ = max(0.0, 1.0 - swell * swell);
+    h = mix(h, 1.2, smoothstep(0.0, 0.45, swell_)) + 5.2 * swell_ * swell_;
+    let other = distance(d, vec3f(-0.760094, 0.422618, -0.493611)) * RADIUS_KM / 900.0;
+    h += 3.0 * pow(max(0.0, 1.0 - other * other), 2.0);
+    for (var k = 0u; k < 4u; k++) {
+        let off = distance(d, BASIN_AT[k]) * RADIUS_KM + 2.6 * bend;
+        let is = BASIN_IS[k];
+        let x = off / is.x;
+        if (x > 2.0) { continue; }
+        h -= is.y * ramp(is.x - off, 0.24 * is.x, soft) * (1.0 - 0.18 * min(x * x, 1.0));
+        let rim = (off - 1.12 * is.x) / (0.30 * is.x);
+        h += is.z * exp(-rim * rim);
+    }
+    // The deepest of the canyons that meet at a place says how deep it is.
+    var deep = 0.0;
+    for (var k = 0u; k < 11u; k++) {
+        let off = rift_off(d, k);
+        let x = off.y - off.x;
+        if (x < -120.0 - 4.0 * soft) { continue; }
+        // Spurs and gullies: the edge goes in and out, sharply towards the plateau.
+        let cut = 0.7 * bend + 6.0 * (0.35 - abs(bends.mid)) + 3.5 * (0.35 - abs(bends.small));
+        let floor_ = RIFT_IS[k].z * (0.62 * ramp(x + cut, 7.0, soft) + 0.38 * ramp(x + cut - 13.0, 11.0, soft));
+        deep = max(deep, floor_);
+    }
+    h -= deep;
+    for (var k = 0u; k < 8u; k++) {
+        let is = SHIELD_IS[k];
+        let there = distance(d, SHIELD_AT[k]) * RADIUS_KM;
+        if (there > is.x + 60.0 + 4.0 * soft) { continue; }
+        let off = there + 0.45 * bend * smoothstep(0.0, 0.4 * is.x, there);
+        let up = clamp(1.0 - sqrt(off * off + 9.0 + soft * soft) / is.x, 0.0, 1.0);
+        h += is.z * ramp(is.x - off, 9.0, soft) + (is.y - is.z) * mix(up, up * up, 0.35);
+        // The caldera: one great pit, and a smaller one that broke in later at its side.
+        let pit = distance(d, normalize(SHIELD_AT[k] + vec3f(0.3, 0.2, -0.25) * (1.1 * is.w / RADIUS_KM))) * RADIUS_KM;
+        h -= SHIELD_PIT[k] * (ramp(is.w - there - 0.12 * bend, 1.8, soft) + 0.35 * ramp(0.45 * is.w - pit, 1.2, soft));
+    }
+    // The caps: layered ice two kilometres thick, cut by the troughs.
+    if (abs(d.y) > 0.95) {
+        let off = acos(clamp(abs(d.y), 0.0, 1.0)) * 57.29578;
+        let edge = select(6.5, 9.8, d.y > 0.0);
+        let on = ramp((edge - off) * 59.2 + bend, 38.0, soft);
+        h += on * (1.7 + 0.9 * (1.0 - off / edge) - 0.55 * trough_at(d, off) * exp(-soft * soft / 200.0));
+    }
+    return h;
+}
+// What a level adds of all this, metres.
+fn forms_in(s: Spot, level: u32) -> f32 {
+    if (level < FORMS_FROM || level > FORMS_TO) { return 0.0; }
+    let d = normalize(metres(s));
+    let bends = bends_at(s);
+    let soft = cell_size(level) / 1000.0;
+    let own = forms(d, bends, soft);
+    if (level == FORMS_FROM) { return 1000.0 * own; }
+    return 1000.0 * (own - forms(d, bends, 2.0 * soft));
+}
+
+// Craters. They come in classes like the stones, one for each level of bricks, on a grid as wide as a brick of it: a class is dug
+// at its own level, as soft as the cells there, and its rim is drawn sharper at the next two. A crater is worked out in space,
+// not on the ground, so where the ground passes over or under its middle it is a shallow one: old, and half filled.
+const CRATERS_FROM  = 4u;       // up to 210 km across
+const CRATERS_TO    = 17u;      // down to 9 m
+const CRATER_SHARP  = 2u;       // levels after its own at which a class is drawn sharper
+const CRATER_REACH  = 2.2;      // radii: how far out what it threw lies
+struct Crater { at : vec3f, r : f32, deep : f32, lie : f32 }       // cells of its class; `at` from the corner of the grid cell asked for
+const NO_CRATER = Crater(vec3f(0.0), 0.0, 0.0, 0.0);
+// How old the land is, which is how many blows it has taken: the south is the oldest, lava of Tharsis and the ice are the youngest.
+fn battered(d: vec3f) -> f32 {
+    let east = atan2(-d.z, d.x);
+    let south = 1.0 - smoothstep(-0.10, 0.14, d.y - 0.12 - 0.24 * sin(east + 0.5) - 0.10 * sin(2.0 * east + 1.0));
+    let young = 1.0 - smoothstep(0.45, 0.72, distance(d, vec3f(-0.374607, 0.000000, 0.927184)));
+    var age = mix(mix(0.26, 0.95, south), 0.16, young);
+    if (abs(d.y) > 0.95) { age *= smoothstep(0.985, 0.970, abs(d.y)); }
+    return age;
+}
+fn crater_in(cell: vec3i, class_: u32) -> Crater {
+    let a = corner_hash(cell, 900u + class_);
+    let chance = unit(a);
+    if (chance > 0.95) { return NO_CRATER; }
+    let b = hash(a); let c = hash(b); let e = hash(c); let f = hash(e); let g = hash(f);
+    let at = vec3f(unit(b), unit(c), unit(e)) * 16.0;
+    let size = cell_size(class_);
+    let d = normalize(metres(Spot(cell << vec3u(ROOT_BITS - class_), at * size)));
+    let age = battered(d) * select(1.0, 0.75, class_ < 6u) * (1.0 - 0.9 * wall_at(d));
+    // Towards the edge of its chance it fades, so that no two bricks can differ on whether it is there.
+    let there = smoothstep(0.0, 0.12, age - chance);
+    if (there <= 0.0) { return NO_CRATER; }
+    let u = unit(f);
+    let r = mix(2.3, 6.4, u * u);
+    // Small ones are bowls a fifth as deep as wide. From some 7 km on they fall in on themselves, and are shallow pans.
+    let across = 2.0 * r * size / 1000.0;
+    let full = select(0.20 * across, 0.36 * pow(across, 0.49), across > 5.0) * 1000.0 / size;
+    let worn = mix(0.30, 1.0, unit(g));
+    return Crater(at, r, min(full * worn, 1.5) * there, unit(hash(g)));
+}
+// Its shape at `off` from its middle, in cells of its class, positive up. `soft`: cells of its class.
+fn crater_shape(c: Crater, off: vec3f, soft: f32) -> f32 {
+    let far = length(off);
+    if (far >= CRATER_REACH * c.r) { return 0.0; }
+    let way = dot(off / max(far, 0.01), 5.0 * cos(6.2831853 * c.lie * vec3f(1.0, 7.0, 13.0) + vec3f(0.0, 2.1, 4.2)));
+    let x = far / c.r * (1.0 + 0.045 * sin(way) + 0.025 * sin(2.3 * way + 2.0));       // none is quite round
+    let rim = 0.22 * c.deep;
+    let pan = smoothstep(0.10, 0.03, c.deep / c.r);         // 1: a wide one with a level floor
+    let steep = mix(1.15, 3.2, pan) * c.deep;
+    let bowl = rim - steep * (1.0 - x * x);
+    let bottom = rim - c.deep;
+    let k = 0.10 * c.deep + 1e-4;
+    let e = max(k - abs(bowl - bottom), 0.0) / k;
+    let inner = max(bowl, bottom) + 0.25 * k * e * e;
+    let outer = rim * pow(max(x, 0.6), -3.4) * smoothstep(CRATER_REACH, 1.5, x);
+    let w = 2.0 * steep * soft / c.r + 1e-4;
+    let q = max(w - abs(inner - outer), 0.0) / w;
+    let peak = pan * 0.35 * c.deep * exp(-x * x * 45.0) * smoothstep(0.5, 0.2, soft / c.r);
+    return min(inner, outer) - 0.25 * w * q * q + peak;
+}
+// What the level `after` levels below its class adds of a crater, in cells of the class.
+fn crater_adds(c: Crater, off: vec3f, after: u32) -> f32 {
+    let soft = 1.0 / f32(1u << after);
+    let own = crater_shape(c, off, soft);
+    if (after == 0u) { return own; }
+    return own - crater_shape(c, off, 2.0 * soft);
+}
+// All craters of a level at one place, in cells of that level: for the stones, which ask for few places. refine.wgsl lists them for a brick.
+fn craters_at(s: Spot, level: u32) -> f32 {
+    var sum = 0.0;
+    for (var after = 0u; after <= CRATER_SHARP; after++) {
+        if (level < CRATERS_FROM + after || level > CRATERS_TO) { continue; }
+        let class_ = level - after;
+        let bits = ROOT_BITS - class_;
+        let cell = s.at >> vec3u(bits);
+        let p = (vec3f(s.at & vec3i((1 << bits) - 1)) * STEP + s.rest) / cell_size(class_);
+        for (var k = 0u; k < 27u; k++) {
+            let o = vec3i(vec3u(k % 3u, (k / 3u) % 3u, k / 9u)) - 1;
+            let c = crater_in(cell + o, class_);
+            if (c.r > 0.0) { sum += crater_adds(c, p - c.at - vec3f(o * 16), after) * f32(1u << after); }
+        }
+    }
+    return sum;
+}
+
+// What the wind makes of sand, after the Mars surface study: dunes, then ripples two metres apart, then ripples a hand wide, each long
+// to windward and steep in the lee. Each size is laid once, at the first level whose cells can hold it. And bedrock that has dried
+// and split: cracks a hand wide, also laid once.
+const DUNES   = 14u;            // cells of 16 m
+const RIPPLES = 20u;            // of 25 cm
+const CREASES = 24u;            // of 1.6 cm
+const CRACKS  = 22u;            // of 6 cm
+// How far along the wind a place lies, in waves, 0 to 1. Counted in whole steps that run over at 2^32, so it is as good at the far side of
+// the world as here. `waves`: in 2^32 steps, on each axis. The wind blows north and south, and a little east.
+fn along_wind(at: vec3i, waves: vec3i) -> f32 {
+    let sum = bitcast<u32>(at.x * waves.x + at.y * waves.y + at.z * waves.z);
+    return f32(sum >> 8u) / 16777216.0;
+}
+const WIND = vec3f(0.24, 0.95, 0.20);
+const DUNE_WAVES   = vec3i(WIND * (4294967296.0 * 0.00390625 / 230.0));
+const RIPPLE_WAVES = vec3i(WIND * (4294967296.0 * 0.00390625 / 2.4));
+const CREASE_WAVES = vec3i(WIND * (4294967296.0 * 0.00390625 / 0.15));
+fn lee(x: f32) -> f32 {
+    let t = fract(x);
+    let u = select((1.0 - t) / 0.28, t / 0.72, t < 0.72);
+    return u * u * (3.0 - 2.0 * u);
+}
+fn dunes_at(s: Spot, arid: f32) -> f32 {        // cells of 16 m
+    let deep = smoothstep(0.55, 0.95, arid);
+    if (deep <= 0.0) { return 0.0; }
+    let bend = 1.0 * noise_in(s, 18u, 511u) + 0.38 * noise_in(s, 16u, 512u);
+    return deep * 0.80 * (0.65 + 0.6 * noise_in(s, 17u, 513u)) * lee(along_wind(s.at, DUNE_WAVES) + bend);
+}
+// Sand at a corner of a brick: how deep it lies, 0 to 1, and how the crests bend there, in waves.
+fn sands_at(s: Spot, level: u32, arid: f32) -> vec2f {
+    if (level == DUNES) { return vec2f(arid, 0.0); }
+    let sheet = max(smoothstep(0.12, 0.55, noise_in(s, 14u, 521u) + 0.5 * noise_in(s, 12u, 522u)), smoothstep(0.35, 0.8, arid));
+    if (level == RIPPLES) { return vec2f(sheet, 1.1 * noise_in(s, 13u, 523u) + 0.42 * noise_in(s, 11u, 524u)); }
+    return vec2f(sheet, 1.1 * noise_in(s, 9u, 525u) + 0.42 * noise_in(s, 7u, 526u));
+}
+fn sandy_level(level: u32) -> bool { return level == DUNES || level == RIPPLES || level == CREASES; }
+// What one of the fine levels adds, in its cells. `rock` as in `rockiness`.
+fn fine_forms(at: vec3i, level: u32, sand: vec2f, rock: f32) -> f32 {
+    if (level == CRACKS) {
+        let bare = smoothstep(0.55, 0.85, rock);
+        if (bare <= 0.0) { return 0.0; }
+        let s = Spot(at, vec3f(0.0));
+        let wide = abs(noise_in(s, 9u, 531u) + 0.18 * noise_in(s, 6u, 533u));
+        let thin = abs(noise_in(s, 8u, 532u) + 0.15 * noise_in(s, 6u, 534u));
+        return -bare * (1.15 * (1.0 - smoothstep(0.02, 0.11, wide)) + 0.60 * (1.0 - smoothstep(0.02, 0.13, thin)));
+    }
+    let deep = sand.x * (1.0 - smoothstep(0.15, 0.55, rock));
+    if (deep <= 0.0) { return 0.0; }
+    if (level == RIPPLES) { return 0.42 * deep * lee(along_wind(at, RIPPLE_WAVES) + sand.y); }
+    return 0.62 * deep * lee(along_wind(at, CREASE_WAVES) + sand.y);
 }

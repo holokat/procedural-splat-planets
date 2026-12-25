@@ -5,8 +5,8 @@
 import type { Gpu } from './device.ts';
 import { bind, computeProgram } from './programs.ts';
 
-const SEA = 6371, AIR = 100;        // kilometres, as in air.wgsl
-const PEAK = 15;                    // no mountain is higher
+const SEA = 3389.5, AIR = 100;        // kilometres, as in air.wgsl
+const PEAK = 25;                    // no mountain is higher
 const HAZE = [160, 90, 32] as const;
 const SKY = [128, 256] as const;    // as in sky.wgsl
 
@@ -28,10 +28,10 @@ export function exposureFor(sine: number, high: number): number {
         const twilight = Math.min(1, Math.max(0, (s + 0.2) / 0.42));
         return 3 * up * Math.exp(-0.1 / (up + 0.04)) + 0.42 * twilight ** 3 + 0.004;
     };
-    const near = (day(0.7) / day(sine)) ** 0.72;
+    const near = (day(0.7) / day(sine)) ** 0.16;
     // From far out one sees day and night at once.
     const far = Math.min(1, Math.max(0, (high - 60) / 1500));
-    return Math.exp(Math.log(Math.max(0.85, Math.min(30, near))) * (1 - far));
+    return Math.exp(Math.log(Math.max(0.55, Math.min(5, near) * (sine < 0.5 ? 0.62 + 0.76 * Math.max(0, sine) : 1))) * (1 - far) + Math.log(0.86) * far);
 }
 
 export class Air {

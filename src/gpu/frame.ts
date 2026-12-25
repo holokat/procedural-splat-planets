@@ -40,6 +40,8 @@ export interface Look {
     bands: boolean;
     /** Brightness of the picture, on top of what the eye gets used to. */
     exposure: number;
+    /** Richer colours and more contrast, 0 to 2. */
+    grade: number;
     /** Draw every page and every splat, whatever the pixels can use. */
     everything: boolean;
     showPages: boolean;
@@ -67,7 +69,7 @@ export const DEFAULT_LOOK: Readonly<Look> = {
     radius: 1.1, spacing: 1, widest: 96, blend: 0.35, sun: [-0.52, 0.66, -0.54],
     everything: false, showPages: false, magenta: false, closing: true, filter: true,
     slide: true, detail: 1.5, build: 384, pops: false, upscale: true, shownDetail: 1,
-    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, bands: false, exposure: 1,
+    plain: false, shadows: true, skyline: true, haze: 1, bounce: 1, colouredBounce: true, bands: false, exposure: 1, grade: 1,
 };
 
 /** Where rays look for the ground: down from `at`, and down along the way. */
@@ -370,6 +372,7 @@ export class Renderer {
         r.set('bounce', look.bounce);
         this.exposure = look.exposure * (real ? exposureFor(view.eye.reduce((sum, v, k) => sum + v / away * sun[k]!, 0), high) : 1);
         r.set('exposure', this.exposure);
+        r.set('grade', look.plain ? 0 : look.grade);
         r.set('charts_from', this.charts.from);
         r.set('sky_charts', this.charts.sky && look.skyline ? 1 : 0);
         const { known } = this.charts;

@@ -19,7 +19,7 @@ const ALONG = 39;
 const SECONDS = 0.8;
 const BRAKE = 0.3;      // seconds: an approach is never faster than would reach the rock in this time
 const STEEP = 0.45;     // ground that leans more than this (cosine) is a wall to a walker
-const TOP = RADIUS + 16000;     // metres from the middle of the world: no ground is higher
+const TOP = RADIUS + 28000;     // metres from the middle of the world: no ground is higher
 
 const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

@@ -1,4 +1,7 @@
-# mote: notes for agents working here
+# Procedural Splat Planets: notes for agents working here
+
+A changed copy of [mote](https://github.com/3merillon/mote) by 3merillon, whose notes these are. The world is Mars. What changed for it is at the
+top of `docs/log.md`; "mote" below means the engine.
 
 An experimental engine whose world is a distance field and whose only primitive is the splat.
 **Plan of record: `docs/plan.md`** (seven steps, one session each). **What was measured and decided: `docs/log.md`**, newest
@@ -95,9 +98,9 @@ first. Read both before changing anything, and add to the log when a step ends.
   the eye still for a second, or after `STAND` seconds (`landing` in `main.ts`), so the start view stays 1.7 m above the
   ground, as on the social card. Taken off at the first touch, it hung 9.5 m up once the coarse ground below grew fine; with
   the screen settled alone, 3 m: the ground underfoot is out of view and counts for nothing in `settled`.
-- **The name is mote.gs**, everywhere a person reads it: page title, social cards, README, about card. The mark (orbit, tilted
-  arc, core, upper-right dot) is drawn once as an SVG symbol in `index.html`; `assets/logo/` and `public/` hold its pictures.
-  `public/og.jpg` is a real render of the start view. The site builds with `npm run build` into `dist/` (`vercel.json`).
+- **The project is Procedural Splat Planets, the planet on the page is Mars**, and mote is credited in the README and on the about card.
+  mote.gs's logo and pictures are not used. The mark is an SVG symbol in `index.html` and `public/favicon.svg`; `docs/media/` holds real
+  renders. The site builds with `npm run build` into `dist/` (`vercel.json`).
 
 ## Conventions
 
@@ -148,7 +151,7 @@ first. Read both before changing anything, and add to the log when a step ends.
   measures another view in the full run than alone (two light checks failed only in the full run). The sun's charts too keep the way they
   lie from one check to the next: a check that hangs on single texels lays them itself, several ways (`asChartsTurn` in `light.ts`).
 - Clamp a cosine before taking a power of it. Rounding makes it a hair more than 1, and the card turns the rest into a white dot.
-- Every constant that shapes the look has a lever on `window.mote`, in `src/main.ts`, and a line in the README.
+- Every constant that shapes the look has a lever on `window.mote`, in `src/main.ts`, and a line in `docs/engine.md`.
 - With the panel hidden only the whole frame is timed, for the governor, and no meters run. Only the rays that look for the ground and the
   ground's own counts are read back, in one buffer. Keep it so. The counts (`counts` in `ground.ts`) are not for show: the governor and
   the charts go by them, and once stood still with the panel hidden, so that shadows of new stones came late.

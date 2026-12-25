@@ -26,7 +26,7 @@ const TILE       = 8u;              // texels: a tile knows the highest and lowe
 const FIRST_HALF = 0.5;             // metres: half the edge of the chart of level 0. Level 1 is twice that
 const OVERLAP    = 0.55;            // a chart also takes bricks this far inside the next smaller one's edge, so
                                     // none is missing while one of the two is newer than the other
-const SUN_WIDTH  = 0.00465;         // the sun's radius, seen from a distance of 1
+const SUN_WIDTH  = 0.00307;         // the sun's radius, seen from a distance of 1
 
 struct Chart {
     right  : vec3f,

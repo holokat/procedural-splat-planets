@@ -38,6 +38,12 @@ var<workgroup> in_beds : array<atomic<u32>, 3>;     // by their turn: from the f
 // Its waves are 8 cells long. From level `SMOOTH` on all other waves are as long at least, and the same is kept of those of `RUNS`:
 // how rocky it is, then the folds and the ripples of the beds. How long they are, in bits, and their seeds.
 var<workgroup> waves : array<u32, 175>;
+// The craters this level digs or sharpens: 27 grid cells for each of three classes, and a bit for each that reaches the brick. They are
+// gone through by number, never in the order they were found, or the brick would not come back the same to the bit.
+var<workgroup> pits : array<vec4f, 81>;         // where, and the radius
+var<workgroup> pits_deep : array<vec2f, 81>;    // how deep, and which way its rim bends (`lie`)
+var<workgroup> dug : array<atomic<u32>, 3>;
+var<workgroup> sands : array<vec2f, 8>;         // `sands_at` the corners, where the wind shapes it
 
 @compute @workgroup_size(GROUP)
 fn main(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) l: u32) {
@@ -61,7 +67,7 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
         var want = KEEP_LAND;
         if (!KEEP_LAND) {
             // relief (0..2), kind (5..8, if k>=0), rockiness (9..10), folds (11..14, if k>=0), center (l>=168, if k>=0).
-            want = wave_id < 3u || wave_id == 9u || wave_id == 10u || (k >= 0 && ((wave_id >= 5u && wave_id <= 8u) || (wave_id >= 11u && wave_id <= 14u) || l >= 168u));
+            want = wave_id < 3u || (sandy_level(job.level) && (wave_id == 3u || wave_id == 4u)) || wave_id == 9u || wave_id == 10u || (k >= 0 && ((wave_id >= 5u && wave_id <= 8u) || (wave_id >= 11u && wave_id <= 14u) || l >= 168u));
         } else if (l >= 120u && l < 168u) {
             want = WIDE[wave_id].x >= land_from(job.level);
         }
@@ -97,6 +103,7 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
             waves[l] = row;
         }
     }
+    if (l < 81u) { find_crater(job, l); }
     let near = lists[list].near;
     if (l < near + lists[list].far) {
         let s = lists[list].stones[select(ROOM_ - 1u - (l - near), l, l < near)];
@@ -159,6 +166,42 @@ fn refine_brick(list: u32, gx: u32, l: u32) {
             else { field[job.target_ * WORDS + (row * SIDE + x) / 2u] = pack2x16float(vec2f(held, v)); }
         }
     }
+}
+
+fn sand_between(f: vec2f, x: f32) -> vec2f {
+    return mix(mix(mix(sands[0], sands[2], f.x), mix(sands[4], sands[6], f.x), f.y),
+        mix(mix(sands[1], sands[3], f.x), mix(sands[5], sands[7], f.x), f.y), x);
+}
+fn find_crater(job: Job, l: u32) {
+    let after = l / 27u;
+    if (job.level < CRATERS_FROM + after || job.level > CRATERS_TO) { return; }
+    let class_ = job.level - after;
+    let k = l % 27u;
+    let o = vec3i(vec3u(k % 3u, (k / 3u) % 3u, k / 9u)) - 1;
+    let cell = job.at >> vec3u(after);
+    var c = crater_in(cell + o, class_);
+    if (c.r <= 0.0) { return; }
+    // From here on in cells of its class, from the corner of the brick.
+    let wide_ = 16.0 / f32(1u << after);
+    c.at += vec3f(o * 16) - vec3f(job.at & vec3i((1 << after) - 1)) * wide_;
+    let gap = c.at - clamp(c.at, vec3f(-1.0), vec3f(wide_ + 1.0));
+    if (dot(gap, gap) >= CRATER_REACH * CRATER_REACH * c.r * c.r) { return; }
+    pits[l] = vec4f(c.at, c.r);
+    pits_deep[l] = vec2f(c.deep, c.lie);
+    atomicOr(&dug[after], 1u << k);
+}
+// The weight at `i`, in cells of the brick: how far the craters raise the ground there, in the same cells.
+fn craters_here(i: vec3f) -> f32 {
+    var sum = 0.0;
+    for (var after = 0u; after < 3u; after++) {
+        let times = f32(1u << after);
+        for (var bits = atomicLoad(&dug[after]); bits != 0u; bits &= bits - 1u) {
+            let j = 27u * after + firstTrailingBit(bits);
+            let c = Crater(pits[j].xyz, pits[j].w, pits_deep[j].x, pits_deep[j].y);
+            sum += crater_adds(c, i / times - c.at, after) * times;
+        }
+    }
+    return sum;
 }
 
 // Makes a row of weights in `line`. All threads stand at the same x at any time, so they pass from one cell of a wave to the next
@@ -298,6 +341,9 @@ fn ground_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool, rocky:
             var land = mix(land_a, land_b, (f32(x) - 1.0) / 16.0);
             if (rocky) { land.y = rockiness_of(vec2f(between(rock_a, t.x), between(rock_b, t.y)), land.x); }
             value += octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+            if (job.level == RIPPLES || job.level == CREASES || job.level == CRACKS) {
+                value -= fine_forms(origin + (vec3i(vec3u(x, yz)) - 1) * steps, job.level, sand_between(f, (f32(x) - 1.0) / 16.0), land.y);
+            }
         }
         line[first + x] = value;
     }
@@ -326,12 +372,14 @@ fn rough_row(job: Job, origin: vec3i, first: u32, yz: vec2u, busy: bool) -> u32 
             if (abs(value) < 2.0 * NEAR || job.level < 14u) {
                 close |= 1u << x;
                 var land = mix(land_a, land_b, (f32(x) - 1.0) / 16.0);
-                var high = 0.0;
                 if (job.level < LAND_SMOOTH) { land = vec2f(relief_at(Spot(at, vec3f(0.0))), 0.0); }
-                if (job.level < 14u) { high = altitude(Spot(at, vec3f(0.0))) - value * cell_size(job.level); }
                 if (rocky) { land.y = rockiness_of(vec2f(between(rock_a.run, u.x), between(rock_b.run, u.y)), land.x); }
-                value += octave(own_at(own, x), steepness(job.level, land.x, land.y, high));
-                if (job.level == LIFTED) { value -= lift(land.x) / cell_size(LIFTED); }
+                value += octave(own_at(own, x), steepness(job.level, land.x, land.y, 0.0));
+                value -= forms_in(Spot(at, vec3f(0.0)), job.level) / cell_size(job.level);
+                value -= craters_here(vec3f(vec3u(x, yz)) - 1.0);
+                if (job.level == DUNES) {
+                    value -= dunes_at(Spot(at, vec3f(0.0)), sand_between(f, (f32(x) - 1.0) / 16.0).x);
+                }
             }
         }
         line[first + x] = value;
@@ -521,14 +569,15 @@ fn ledge_here(d: f32, share: f32, k: u32, low: vec3i) -> f32 {
 
 // What the wide waves make of a corner.
 fn corner(list: u32, job: Job, l: u32) {
-    let relief = relief_of(vec3f(wide[l], wide[8u + l], wide[16u + l]));
+    let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
+    let relief = relief_of(spot, vec3f(wide[l], wide[8u + l], wide[16u + l]));
+    if (sandy_level(job.level)) { sands[l] = sands_at(spot, job.level, arid_of(spot, vec2f(wide[24u + l], wide[32u + l]))); }
     let kind = kind_of(vec4f(wide[40u + l], wide[48u + l], wide[56u + l], wide[64u + l]));
     var fold = 0.0;
     for (var j = 0u; j < 4u; j++) { if (u32(FOLDS[j].x) >= FOLD_BITS - job.level) { fold += FOLDS[j].y * wide[88u + 8u * j + l]; } }
     corners[l] = vec2f(relief, rockiness_of(vec2f(wide[72u + l], wide[80u + l]), relief));
     kinds[l] = vec4f(kind, fold);
     if (KEEP_LAND) {
-        let spot = Spot(corner_of(job.at + vec3i(vec3u(l & 1u, (l >> 1u) & 1u, l >> 2u)), job.level), vec3f(0.0));
         let least = land_from(job.level);
         var tone = 0.0;
         for (var j = 0u; j < 6u; j++) { if (WIDE[15u + j].x >= least) { tone += wide[120u + 8u * j + l]; } }

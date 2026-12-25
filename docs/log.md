@@ -3,6 +3,33 @@
 What was measured and decided, newest first. The card is an RTX 3080, the browser Chrome 159, the picture 2560 x 1440,
 unless a line says otherwise.
 
+## 2026-12-25, a project of its own
+
+- Named Procedural Splat Planets, on top of mote's history at `ff2a7f1`. mote's later commits are not in it.
+- mote's README is now `docs/engine.md`. Its logo, pictures, icons and site map are gone, as they stand for mote.gs.
+- `scripts/flight.ts` takes the frames of the flight in the README.
+
+## 2026-12-25, a planet that looked pale
+
+- **Measured** over the disc from orbit: saturation 0.30, and nine tenths of it between 126 and 153 of 255. Without air 0.34, so haze was the lesser part;
+  with 0.6 of the light 0.36. The ground was at fault: dust measured in a white-balanced picture, and nearly one shade everywhere.
+- **Now** 0.44, and 90 to 130. Redder dust and rock, darker sand, thin dust in every shade between them (`arid_of`), a little less light from far
+  out (`exposureFor`), and grading (`graded` in `tone.wgsl`, `mote.grade`).
+- **Open.** "Without a pop": 6 of 255 in the middle frame where 5 is allowed, 9 in the worst (allowed). More contrast shows each change more.
+
+## 2026-12-24, Mars
+
+- **Size.** Radius 3,389.5 km. The round-world check asked for 50,000 weights near the surface; Mars has 26,360, so it now asks for 20,000.
+- **Landforms** (`forms` in `field.wgsl`) come from tables of real places. Each level adds what it can show over its parent, so nothing pops.
+- **Craters** in 14 sizes, each laid over its own level and the next two. The list is split in two arrays: together they broke the 25,600 byte limit.
+- **Wind** (`dunes_at`, `fine_forms`): dunes, ripples of 2.4 m and of 15 cm, and cracks in bedrock. Phases are counted in whole steps.
+- **Stones** lose up to four corners to flat breaks (`break_of` in `stones.wgsl`).
+- **Air.** Dust with three lobes, the tight one strongest in blue: a tan sky by day and a blue halo round the setting sun. The halo is stronger
+  than measured, by eye, and the exposure rises far less at dusk than on Earth, or the halo burns out to white.
+- **Open.** Checks that still fail: 3 of 100,793 stones hang by 1 to 2 cells ("No stone hangs"); the worst frame of a fall changes by 10 of 255 where 9 is
+  allowed ("without a pop", 8 on the Earth); and the walk under the leaning rock, a place that only the old world has. The light, chart, upscaler, governor and fast
+  flight checks have not been run on Mars, nor `npm run bench`.
+
 ## 2026-12-24: light from the ground, twelve bands of light, and quicker plain ground
 
 HYowshi's six commits ([#12](https://github.com/3merillon/mote/pull/12)), held against main before they went in, and one on top

@@ -206,7 +206,8 @@ async function worldIsRound(gpu: Gpu): Promise<string> {
             worst = Math.max(worst, off * cell);
         }
     }
-    must(asked > 50_000, `only ${asked} weights near the surface, the check proves nothing`);
+    must(asked > 20_000,        // Mars has little more than a quarter of the Earth's ground, for which 50,000 were asked
+         `only ${asked} weights near the surface, the check proves nothing`);
     must(wrong === 0, `${wrong} of ${asked.toLocaleString('en-GB')} weights near the surface are rounded wrong, by up to ${worst.toFixed(0)} m`);
     return `${asked.toLocaleString('en-GB')} weights near the surface, each the nearest there is`;
 }
@@ -1135,10 +1136,8 @@ async function groundChecks(gpu: Gpu, renderer: Renderer): Promise<void> {
             for (const [width, height, lift] of [[800, 450, false], [2560, 1440, false], [800, 450, true]] as const) {
                 liftStones = lift;
                 renderer.resize(width, height);
-                const eye: Vec3 = [4837594.8848240785, -114622.19218561605, 4148094.9714992084];
-                const heading: Vec3 = [-0.3571777036656082, -0.8472710713192588, 0.39313587944841466];
-                camera.look(eye, eye.map((v, k) => v + heading[k]!) as Vec3);
-                camera.pitch = 0.046293881714928334;
+                // On Mars: at the foot of the south wall of Ius Chasma.
+                await stand([0.1205, -0.1487, 0.9815], 40, 0.6, -0.12);
                 renderer.deep = 2;
                 await settle(gpu, renderer, ground, camera);
                 const m = await compare(gpu, renderer, ground, camera);

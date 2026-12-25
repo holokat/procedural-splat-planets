@@ -28,9 +28,19 @@ fn agx(c: vec3f) -> vec3f {
     return srgb_oetf(v);
 }
 
+// What a darkroom would do: colours pulled apart from grey, light from dark about a middle grey, and shadows a little cooler than lights.
+fn graded(c: vec3f) -> vec3f {
+    let grey = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+    let rich = max(mix(vec3f(grey), c, 1.0 + 0.13 * F.grade), vec3f(0.0));
+    let level = dot(rich, vec3f(0.2126, 0.7152, 0.0722));
+    let harder = pow(max(level, 1e-5) / 0.18, 0.17 * F.grade);
+    let split = mix(vec3f(0.97, 1.0, 1.05), vec3f(1.02, 1.0, 0.98), smoothstep(0.02, 0.35, level));
+    return rich * clamp(harder, 0.35, 1.5) * mix(vec3f(1.0), split, F.grade);
+}
+
 // The usual curve: every colour by itself, so bright ones go over into yellow, and dark ones are deep and strong. AgX goes with the twelve bands.
 fn shown(c: vec3f) -> vec3f {
-    if ((F.flags & TWELVE_BANDS) != 0u) { return agx(c); }
-    let x = c * 1.15 * F.exposure;
+    if ((F.flags & TWELVE_BANDS) != 0u) { return agx(graded(c * F.exposure) / max(F.exposure, 1e-6)); }
+    let x = graded(c * 1.15 * F.exposure);
     return pow(clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
 }

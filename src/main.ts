@@ -71,8 +71,24 @@ async function marbles(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<St
     };
 }
 
-const PLACE: Vec3 = [0.2, 0.6, -0.8];       // where the walk begins, as a direction from the middle
-const HOURS = 15.5;                         // and when
+/** A direction from the middle of the world, from degrees north and east. North is +y, and east of 0 E is -z (field.wgsl). */
+const towards = (north: number, east: number): Vec3 => {
+    const a = north * Math.PI / 180, o = east * Math.PI / 180;
+    return [Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)];
+};
+/** Where one can be set down: degrees north and east, metres above the mean height of the world (0: on foot), what to look at, and the local time. */
+interface Sight { label: string; key: string; at: [number, number]; high: number; to: [number, number]; low: number; hours: number }
+const SIGHTS: readonly Sight[] = [
+    { label: 'Olympus Mons', key: '1', at: [12.4, 231.0], high: 60000, to: [18.4, 226.4], low: 8000, hours: 16.4 },
+    { label: 'Valles Marineris', key: '2', at: [-8.0, 276.0], high: 2500, to: [-8.4, 279.0], low: 1500, hours: 16 },
+    { label: 'Hellas basin', key: '3', at: [-27.0, 62.0], high: 60000, to: [-36.0, 67.0], low: -6000, hours: 16.4 },
+    { label: 'North pole', key: '4', at: [77.0, 20.0], high: 60000, to: [83.0, 20.0], low: 0, hours: 12 },
+    { label: 'Southern craters', key: '5', at: [-24.0, 8.0], high: 24000, to: [-22.6, 9.2], low: 0, hours: 16.6 },
+    { label: 'Blue sunset', key: '6', at: [-4.6, 137.4], high: 30, to: [-4.4, 136.0], low: 0, hours: 17.75 },
+];
+const HOME: [number, number] = [-4.6, 137.4];       // where the walk begins: near Gale, where Curiosity landed
+const PLACE = towards(...HOME);
+const HOURS = 15.6;                         // and when
 const STAND = 8;                            // seconds on the ground before taking off, at most
 const DRAG = 0.008;                         // hours for each pixel of mouse travel, with L held
 
@@ -122,7 +138,11 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     const at = (away: number): Vec3 => [PLACE[0] / length * away, PLACE[1] / length * away, PLACE[2] / length * away];
     const home = (): void => {
         const eye = at(RADIUS + 15000);
-        camera.look(eye, [eye[0] + 30, eye[1] + 8, eye[2] + 20]);
+        // Level, and towards the north-west: with the evening light from the side.
+        const up = towards(...HOME), a = HOME[1] * Math.PI / 180;
+        const west: Vec3 = [Math.sin(a), 0, Math.cos(a)];
+        const north: Vec3 = [west[1] * up[2] - west[2] * up[1], west[2] * up[0] - west[0] * up[2], west[0] * up[1] - west[1] * up[0]];
+        camera.look(eye, eye.map((v, k) => v + 100 * (0.55 * west[k]! - 0.83 * north[k]! - 0.06 * up[k]!)) as Vec3);
         walk(true);
         landing = true;
         stood = still = height = 0;
@@ -132,6 +152,14 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         walk(false);
         walker.forget();
         camera.look(at(RADIUS * 2.9), [0, 0, 0]);
+    };
+    const visit = (sight: Sight): void => {
+        const from = towards(...sight.at), to = towards(...sight.to);
+        // The clock is that of the first place: turned on by as much as this one lies east of it.
+        at_(((sight.hours - (sight.at[1] - HOME[1]) / 15) % 24 + 24) % 24);
+        walk(false);
+        walker.forget();
+        camera.look(from.map((v) => v * (RADIUS + sight.high)) as Vec3, to.map((v) => v * (RADIUS + sight.low)) as Vec3);
     };
     home();
     // Paces the making of ground: see governor.ts. `mote.govern(false)` lets it rest, to see what it does.
@@ -149,12 +177,15 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
     let lastAt = performance.now();
     let worst = 0;
     return {
-        slides: [{ label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ }],
+        slides: [{ label: 'Time of day', least: 0, most: 24, step: 0.02, value: () => day.hours, said: () => day.clock, set: at_ },
+            { label: 'Dust in the air', least: 0, most: 8, step: 0.1, value: () => look.haze, said: () => (look.haze < 0.4 ? 'clear' : look.haze < 2 ? 'calm' : look.haze < 4.5 ? 'dusty' : 'storm'), set: (haze) => { look.haze = haze; } },
+            { label: 'Colour grading', least: 0, most: 2, step: 0.05, value: () => look.grade, said: () => (look.grade < 0.05 ? 'off' : `${Math.round(look.grade * 100)} %`), set: (grade) => { look.grade = grade; } }],
         controls: [
+            ...SIGHTS.map((sight) => ({ label: sight.label, key: sight.key, act: () => visit(sight) })),
             { label: 'Let the day run', key: 'T', state: () => day.running, act: () => { day.running = !day.running; } },
             { label: 'Shadows', key: 'X', state: () => look.shadows, act: () => { look.shadows = !look.shadows; } },
             { label: 'Coloured bounce', key: 'Z', state: () => look.colouredBounce, act: () => { look.colouredBounce = !look.colouredBounce; } },
-            { label: 'Light in twelve bands', key: 'Y', state: () => look.bands, act: () => { look.bands = !look.bands; } },
+            { label: 'Softer colours', key: 'Y', state: () => look.bands, act: () => { look.bands = !look.bands; } },
             { label: 'Magenta sky', key: 'M', state: () => look.magenta, act: () => { look.magenta = !look.magenta; } },
             { label: 'Slide detail', key: 'N', state: () => look.slide, act: () => { look.slide = !look.slide; } },
             { label: 'Pop meter', key: 'K', state: () => look.pops, act: () => { look.pops = !look.pops; } },
@@ -166,6 +197,8 @@ async function ground(gpu: Gpu, renderer: Renderer, camera: Camera): Promise<Sta
         levers: {
             time: (hours?: number) => { if (hours !== undefined) at_(hours); return day.hours; },
             ground: scene, walker, governor,
+            goto: (north: number, east: number, high = 20000, hours = 15, toNorth = north + 3, toEast = east + 3, low = 0) =>
+                visit({ label: '', key: '', at: [north, east], high, to: [toNorth, toEast], low, hours }),
             govern: (on?: boolean) => { governed = on ?? governed; return governed; },
             making: (ms?: number) => { if (ms !== undefined && ms >= 0) governor.seenMs = ms; return governor.seenMs; },
             // A new size of store means a new store: the page starts again with it.
@@ -284,6 +317,7 @@ async function start(loading: Loading): Promise<void> {
         colouredBounce: (on?: boolean) => { look.colouredBounce = on ?? look.colouredBounce; return look.colouredBounce; },
         bands: (on?: boolean) => { look.bands = on ?? look.bands; return look.bands; },
         exposure: lever('exposure'),
+        grade: (value?: number) => { if (value !== undefined && value >= 0 && value <= 2) look.grade = value; return look.grade; },
         haze: (value?: number) => { if (value !== undefined && value >= 0) look.haze = value; return look.haze; },
         skyline: (on?: boolean) => { look.skyline = on ?? look.skyline; return look.skyline; },
         upscale: (on?: boolean) => { look.upscale = on ?? look.upscale; return look.upscale; },

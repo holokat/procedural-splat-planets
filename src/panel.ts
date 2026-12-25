@@ -78,7 +78,7 @@ export class Panel {
             // them: a German keyboard has them the other way round, and the start-up screen speaks of Z.
             const printed = event.key.toUpperCase();
             const place = /^Key[YZ]$/.test(event.code) && /^[YZ]$/.test(printed) ? `Key${printed}` : event.code;
-            const hit = controls.find((c) => place === `Key${c.key}`);
+            const hit = controls.find((c) => place === `Key${c.key}` || place === `Digit${c.key}`);
             if (hit) this.run(hit);
         });
         this.toggler.addEventListener('click', () => this.toggle());

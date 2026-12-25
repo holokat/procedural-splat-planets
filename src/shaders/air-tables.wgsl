@@ -73,7 +73,7 @@ fn ozone_col(h: f32, mu: f32) -> f32 {
 // 12-band transmittance for a 3-component column density (Rayleigh, Mie * haze, Ozone) with 2nd-order cumulant correction.
 fn band_trans(col: vec3f, band: u32) -> vec4f {
     let dr = col.x;
-    let tau = dr * gas_in(band) + col.y * dust_in(band) * 1.11 + col.z * ozone_in(band);
+    let tau = dr * gas_in(band) + col.y * dust_lost_in(band) + col.z * ozone_in(band);
     let cum = min(0.5 * dr * dr * spread_in(band), 0.25 * dr * gas_in(band));
     return exp(cum - tau);
 }
@@ -94,7 +94,7 @@ fn pass_through(@builtin(global_invocation_id) id: vec3u) {
         let s = f32(i + 1u) / 60.0;
         let next = d * s * s;
         let h = max(height_after(high, mu, 0.5 * (last + next)), 0.0);
-        col += vec3f(exp(-h / 8.0), dust_profile(h), max(0.0, 1.0 - abs(h - 25.0) / 15.0)) * (next - last);
+        col += vec3f(exp(-h / GAS_SCALE), dust_profile(h), max(0.0, 1.0 - abs(h - 25.0) / 15.0)) * (next - last);
         last = next;
     }
     let rgb = spectral_to_rgb(band_trans(col, 0u), band_trans(col, 1u), band_trans(col, 2u));
@@ -127,25 +127,25 @@ fn scatter_again(@builtin(global_invocation_id) id: vec3u) {
             let dt = next - last;
             let t = 0.5 * (last + next);
             let h = max(height_after(high, d.y, t), 0.0);
-            let d_r = exp(-h / 8.0);
+            let d_r = exp(-h / GAS_SCALE);
             let d_m = dust_profile(h);
             let d_o = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
             let scat0 = d_r * gas_in(0u) + d_m * dust_in(0u);
             let scat1 = d_r * gas_in(1u) + d_m * dust_in(1u);
             let scat2 = d_r * gas_in(2u) + d_m * dust_in(2u);
-            let lost0 = scat0 + d_m * 0.11 * dust_in(0u) + d_o * ozone_in(0u);
-            let lost1 = scat1 + d_m * 0.11 * dust_in(1u) + d_o * ozone_in(1u);
-            let lost2 = scat2 + d_m * 0.11 * dust_in(2u) + d_o * ozone_in(2u);
+            let lost0 = d_r * gas_in(0u) + d_m * dust_lost_in(0u) + d_o * ozone_in(0u);
+            let lost1 = d_r * gas_in(1u) + d_m * dust_lost_in(1u) + d_o * ozone_in(1u);
+            let lost2 = d_r * gas_in(2u) + d_m * dust_lost_in(2u) + d_o * ozone_in(2u);
             let l0 = exp(-lost0 * dt); let l1 = exp(-lost1 * dt); let l2 = exp(-lost2 * dt);
             let part0 = left0 * scat0 * (1.0 - l0) / max(lost0, vec4f(1e-7));
             let part1 = left1 * scat1 * (1.0 - l1) / max(lost1, vec4f(1e-7));
             let part2 = left2 * scat2 * (1.0 - l2) / max(lost2, vec4f(1e-7));
             let sun_here = ((SEA + high) * sun_mu + t * dot(d, sun)) / (SEA + h);
             let level = -sqrt(h * (2.0 * SEA + h)) / (SEA + h);
-            let risen = smoothstep(-0.00465, 0.00465, sun_here - level);
+            let risen = smoothstep(-0.00307, 0.00307, sun_here - level);
             if (risen > 0.0) {
                 let sm = max(sun_here, level + 1e-4);
-                let col_s = vec3f(chapman_col(h, sm, 8.0), (chapman_col(h, sm, 1.2) + high_dust() * chapman_col(h, sm, 14.0)) * F.haze, ozone_col(h, sm));
+                let col_s = vec3f(chapman_col(h, sm, GAS_SCALE), chapman_col(h, sm, DUST_SCALE) * F.haze, ozone_col(h, sm));
                 let scale = risen / (4.0 * PI);
                 once0 += part0 * band_trans(col_s, 0u) * scale;
                 once1 += part1 * band_trans(col_s, 1u) * scale;
@@ -157,9 +157,9 @@ fn scatter_again(@builtin(global_invocation_id) id: vec3u) {
         }
         if (sea > 0.0) {
             let sun_here = ((SEA + high) * sun_mu + sea * dot(d, sun)) / SEA;
-            let risen = smoothstep(-0.00465, 0.00465, sun_here);
+            let risen = smoothstep(-0.00307, 0.00307, sun_here);
             if (risen > 0.0 && sun_here > 0.0) {
-                let col_g = vec3f(chapman_col(0.0, sun_here, 8.0), (chapman_col(0.0, sun_here, 1.2) + high_dust() * chapman_col(0.0, sun_here, 14.0)) * F.haze, ozone_col(0.0, sun_here));
+                let col_g = vec3f(chapman_col(0.0, sun_here, GAS_SCALE), chapman_col(0.0, sun_here, DUST_SCALE) * F.haze, ozone_col(0.0, sun_here));
                 let g_fac = risen * sun_here * 0.25 / PI;
                 once0 += left0 * band_trans(col_g, 0u) * g_fac;
                 once1 += left1 * band_trans(col_g, 1u) * g_fac;

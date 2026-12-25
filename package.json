@@ -1,9 +1,7 @@
 {
-  "name": "mote",
+  "name": "procedural-splat-planets",
   "version": "0.1.0",
-  "description": "mote.gs: whole worlds drawn as Gaussian splats made straight from a density field, in WebGPU.",
-  "homepage": "https://mote.gs",
-  "repository": { "type": "git", "url": "https://github.com/3merillon/mote" },
+  "description": "Planets made by code and drawn as Gaussian splats, in WebGPU. The first is Mars. Built on mote by 3merillon.",
   "license": "MIT",
   "private": true,
   "type": "module",
